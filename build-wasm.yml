@@ -1,0 +1,58 @@
+name: BDS Rust-WASM build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    name: Test Rust and build WebAssembly
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust and WASM target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Run native Rust unit tests
+        working-directory: rust
+        run: cargo test --release
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check web/app.js
+          node --check web/decoder-worker.js
+          node --check web/audio-worklet.js
+          node --check tools/compare_wasm_fixtures.mjs
+          node --check tools/generate_reference_chunks.mjs
+          node --check tools/verify_sample.mjs
+
+      - name: Build WebAssembly decoder
+        working-directory: rust
+        env:
+          RUSTFLAGS: -C link-arg=--export-memory
+        run: cargo build --release --target wasm32-unknown-unknown
+
+      - name: Stage WebAssembly output
+        run: |
+          mkdir -p web
+          cp rust/target/wasm32-unknown-unknown/release/bds_decoder.wasm web/bds_decoder.wasm
+          test -s web/bds_decoder.wasm
+          ls -lh web/bds_decoder.wasm
+
+      - name: Upload WebAssembly artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bds-decoder-wasm
+          path: web/bds_decoder.wasm
+          if-no-files-found: error
+          retention-days: 14
